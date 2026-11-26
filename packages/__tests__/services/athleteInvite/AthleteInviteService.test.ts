@@ -49,6 +49,8 @@ describe('AthleteInviteService', () => {
 
 		mockReportingService.withTrace.mockImplementation(({ fn }) => fn())
 		mockTeamRepository.findByInviteToken.mockResolvedValue(null)
+		mockQueueService.scheduleSendEmail.mockReset()
+		mockQueueService.scheduleSendEmail.mockResolvedValue(undefined)
 
 		container.registerInstance(AthleteInviteRepository, mockAthleteInviteRepository)
 		container.registerInstance(AthleteRepository, mockAthleteRepository)
@@ -947,8 +949,10 @@ describe('AthleteInviteService', () => {
 				createdAt: new Date(),
 				updatedAt: new Date()
 			} as never)
-			mockUserById({ email: athlete.email })
-			mockAthleteInviteRepository.findOne.mockResolvedValue(invite)
+			mockUserById({ email: athlete.email ?? '' })
+			mockAthleteInviteRepository.findOne
+				.mockResolvedValueOnce(null)
+				.mockResolvedValue(invite)
 			mockAthleteRepository.findOne.mockResolvedValue(athlete)
 			mockTeamRepository.addTeamUser.mockResolvedValue(undefined)
 

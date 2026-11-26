@@ -9,7 +9,7 @@ export interface AthleteInterface {
 	userId: string | null
 	firstName: string
 	lastName: string
-	email: string
+	email: string | null
 	color: string
 	dateOfBirth: Date | null
 	parentalConsentStatus: ParentalConsentStatus
@@ -24,7 +24,7 @@ export interface AthleteInterface {
 export interface BulkAthleteRowInput {
 	firstName: string
 	lastName: string
-	email: string
+	email?: string | null
 }
 
 export interface BulkAthleteImportRowResult {

@@ -7,7 +7,7 @@ interface CreateAthleteArgs {
 		companyId: string
 		firstName: string
 		lastName: string
-		email: string
+		email?: string | null
 		color: string
 		sendInvite?: boolean
 	}

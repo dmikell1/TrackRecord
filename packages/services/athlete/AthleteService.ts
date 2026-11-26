@@ -1,6 +1,6 @@
 import { injectable, inject, singleton } from 'tsyringe'
 
-import { BulkAthleteImportIssueReason } from '@packages/enums/trackRecord'
+import { AthleteClaimStatus, BulkAthleteImportIssueReason } from '@packages/enums/trackRecord'
 import type { AthleteFilter } from '@packages/repositories/athlete/AthleteRepository'
 import { AthleteRepository } from '@packages/repositories/athlete/AthleteRepository'
 import { TeamRepository } from '@packages/repositories/team/TeamRepository'
@@ -8,10 +8,12 @@ import { VideoRepository } from '@packages/repositories/video/VideoRepository'
 import { VideoPerformanceRepository } from '@packages/repositories/videoPerformance/VideoPerformanceRepository'
 import { AthleteInviteService } from '@packages/services/athleteInvite/AthleteInviteService'
 import { EntitlementService } from '@packages/services/billing/EntitlementService'
+import { VideoService } from '@packages/services/video/VideoService'
 import ReportErrors, {
 	NoTrace
 } from '@packages/services/logging/decorators/reportErrors'
 import { ReportingService } from '@packages/services/logging/ReportingService'
+import { resolveAthleteClaimStatus } from '@packages/utils/athleteClaimStatus'
 import { pickRandomAthleteColor } from '@packages/utils/athleteColor'
 import type {
 	AthleteInterface,
@@ -37,6 +39,7 @@ export class AthleteService {
 		private athleteInviteService: AthleteInviteService,
 		@inject(EntitlementService)
 		private entitlementService: EntitlementService,
+		@inject(VideoService) private videoService: VideoService,
 		@inject(ReportingService) private reportingService: ReportingService
 	) {}
 
@@ -44,17 +47,23 @@ export class AthleteService {
 		data,
 		sendInvite = false
 	}: {
-		data: Pick<AthleteInterface, 'teamId' | 'companyId' | 'firstName' | 'lastName' | 'email' | 'color'> &
-			Partial<Pick<AthleteInterface, 'userId'>>
+		data: Pick<AthleteInterface, 'teamId' | 'companyId' | 'firstName' | 'lastName' | 'color'> &
+			Partial<Pick<AthleteInterface, 'email' | 'userId'>>
 		sendInvite?: boolean
 	}): Promise<CreateAthleteResult> {
+		const email = this.requireOptionalEmail({ email: data.email })
 		await this.entitlementService.assertCanAddAthletes({
 			companyId: data.companyId,
 			additionalCount: 1
 		})
-		const athlete = await this.athleteRepository.create({ data })
+		const athlete = await this.athleteRepository.create({
+			data: {
+				...data,
+				email
+			}
+		})
 
-		if (!sendInvite) {
+		if (!sendInvite || athlete.email === null) {
 			return { athlete, invite: null, inviteEmailSent: null }
 		}
 
@@ -102,15 +111,15 @@ export class AthleteService {
 			row: number
 			data: Pick<
 				AthleteInterface,
-				'teamId' | 'companyId' | 'firstName' | 'lastName' | 'email' | 'color'
-			>
+				'teamId' | 'companyId' | 'firstName' | 'lastName' | 'color'
+			> & { email: string | null }
 		}> = []
 
 		const normalizedRows = athletes.map((athlete, index) => ({
 			row: index,
 			firstName: athlete.firstName.trim(),
 			lastName: athlete.lastName.trim(),
-			email: athlete.email.trim().toLowerCase()
+			email: athlete.email?.trim().toLowerCase() ?? ''
 		}))
 
 		const candidateEmails = normalizedRows
@@ -122,7 +131,9 @@ export class AthleteService {
 			emails: candidateEmails
 		})
 		const existingEmails = new Set(
-			existingAthletes.map(athlete => athlete.email.toLowerCase())
+			existingAthletes.flatMap(athlete =>
+				athlete.email === null ? [] : [athlete.email.toLowerCase()]
+			)
 		)
 
 		for (const row of normalizedRows) {
@@ -135,7 +146,8 @@ export class AthleteService {
 				continue
 			}
 
-			if (!this.isValidAthleteEmail({ email: row.email })) {
+			const email = this.normalizeOptionalEmail({ email: row.email })
+			if (row.email.length > 0 && email === null) {
 				failed.push({
 					row: row.row,
 					email: row.email,
@@ -144,7 +156,7 @@ export class AthleteService {
 				continue
 			}
 
-			if (emailsInBatch.has(row.email)) {
+			if (email !== null && emailsInBatch.has(email)) {
 				skipped.push({
 					row: row.row,
 					email: row.email,
@@ -153,16 +165,18 @@ export class AthleteService {
 				continue
 			}
 
-			if (existingEmails.has(row.email)) {
+			if (email !== null && existingEmails.has(email)) {
 				skipped.push({
 					row: row.row,
-					email: row.email,
+					email,
 					reason: BulkAthleteImportIssueReason.AlreadyOnTeam
 				})
 				continue
 			}
 
-			emailsInBatch.add(row.email)
+			if (email !== null) {
+				emailsInBatch.add(email)
+			}
 			rowsToCreate.push({
 				row: row.row,
 				data: {
@@ -170,7 +184,7 @@ export class AthleteService {
 					companyId,
 					firstName: row.firstName,
 					lastName: row.lastName,
-					email: row.email,
+					email,
 					color: pickRandomAthleteColor()
 				}
 			})
@@ -191,6 +205,10 @@ export class AthleteService {
 		if (sendInvites) {
 			await Promise.all(
 				created.map(async (athlete, index) => {
+					if (athlete.email === null) {
+						return
+					}
+
 					const rowEntry = rowsToCreate[index]
 					const { emailSent } =
 						await this.athleteInviteService.createAthleteInvite({
@@ -234,7 +252,78 @@ export class AthleteService {
 		filter: AthleteFilter
 		data: Partial<Pick<AthleteInterface, 'firstName' | 'lastName' | 'email' | 'color'>>
 	}): Promise<AthleteInterface | null> {
-		return this.athleteRepository.update({ filter, data })
+		const nextData = {
+			...data,
+			...(data.email !== undefined && {
+				email: this.requireOptionalEmail({ email: data.email })
+			})
+		}
+		return this.athleteRepository.update({ filter, data: nextData })
+	}
+
+	public async linkAthleteAccount({
+		teamId,
+		holderId,
+		accountAthleteId
+	}: {
+		teamId: string
+		holderId: string
+		accountAthleteId: string
+	}): Promise<AthleteInterface> {
+		if (holderId === accountAthleteId) {
+			throw new Error('Choose a different athlete account to link')
+		}
+
+		const holder = await this.athleteRepository.findOne({
+			filter: { id: holderId, teamId }
+		})
+		if (!holder) {
+			throw new Error('Roster name not found on this team')
+		}
+
+		const account = await this.athleteRepository.findOne({
+			filter: { id: accountAthleteId, teamId }
+		})
+		if (!account) {
+			throw new Error('Athlete account not found on this team')
+		}
+
+		if (
+			resolveAthleteClaimStatus({
+				userId: holder.userId,
+				email: holder.email
+			}) !== AthleteClaimStatus.Unclaimed
+		) {
+			throw new Error('This roster name is already linked or has an invite email')
+		}
+
+		if (account.userId === null) {
+			throw new Error('That athlete has not joined yet')
+		}
+
+		const claimed = await this.athleteRepository.claimAccount({
+			teamId,
+			holderId,
+			account: {
+				id: account.id,
+				userId: account.userId,
+				email: account.email,
+				firstName: account.firstName,
+				lastName: account.lastName,
+				dateOfBirth: account.dateOfBirth,
+				parentalConsentStatus: account.parentalConsentStatus,
+				parentEmail: account.parentEmail,
+				parentalConsentToken: account.parentalConsentToken,
+				parentalConsentAt: account.parentalConsentAt
+			}
+		})
+
+		await this.videoService.reconcilePRFlagsForAthlete({
+			teamId,
+			athleteId: holderId
+		})
+
+		return claimed
 	}
 
 	public async deleteAthlete({
@@ -283,5 +372,41 @@ export class AthleteService {
 	@NoTrace()
 	private isValidAthleteEmail({ email }: { email: string }): boolean {
 		return email.length > 0 && email.includes('@') && email.includes('.')
+	}
+
+	@NoTrace()
+	private normalizeOptionalEmail({
+		email
+	}: {
+		email: string | null | undefined
+	}): string | null {
+		if (email === null || email === undefined) {
+			return null
+		}
+
+		const trimmed = email.trim().toLowerCase()
+		if (!this.isValidAthleteEmail({ email: trimmed })) {
+			return null
+		}
+
+		return trimmed
+	}
+
+	@NoTrace()
+	private requireOptionalEmail({
+		email
+	}: {
+		email: string | null | undefined
+	}): string | null {
+		if (email === null || email === undefined || email.trim().length === 0) {
+			return null
+		}
+
+		const normalized = this.normalizeOptionalEmail({ email })
+		if (normalized === null) {
+			throw new Error('A valid email is required')
+		}
+
+		return normalized
 	}
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "athletes" ALTER COLUMN "email" DROP NOT NULL;

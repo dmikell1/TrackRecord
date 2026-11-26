@@ -2,12 +2,13 @@ import { and, eq, inArray, isNull, type SQL } from 'drizzle-orm'
 import { inject, injectable, singleton } from 'tsyringe'
 
 import { getDb } from '@packages/database/createPostgresConnection'
-import { athletes } from '@packages/database/schema'
+import { athletes, videoPerformances, videos } from '@packages/database/schema'
 import { ParentalConsentStatus } from '@packages/enums/trackRecord'
 import { BaseRepository } from '@packages/repositories/BaseRepository'
 import ReportErrors from '@packages/services/logging/decorators/reportErrors'
 import { ReportingService } from '@packages/services/logging/ReportingService'
 import type { AthleteInterface } from '@packages/types/athlete'
+import { performanceIdsToDropOnClaim } from '@packages/utils/performanceIdsToDropOnClaim'
 
 export type AthleteFilter = {
 	id?: string
@@ -71,10 +72,11 @@ export class AthleteRepository extends BaseRepository<
 	}
 
 	public async create({ data }: {
-		data: Pick<AthleteInterface, 'teamId' | 'companyId' | 'firstName' | 'lastName' | 'email' | 'color'> &
+		data: Pick<AthleteInterface, 'teamId' | 'companyId' | 'firstName' | 'lastName' | 'color'> &
 			Partial<
 				Pick<
 					AthleteInterface,
+					| 'email'
 					| 'userId'
 					| 'dateOfBirth'
 					| 'parentalConsentStatus'
@@ -90,7 +92,7 @@ export class AthleteRepository extends BaseRepository<
 				companyId: data.companyId,
 				firstName: data.firstName,
 				lastName: data.lastName,
-				email: data.email.toLowerCase(),
+				email: this.normalizeEmail({ email: data.email }),
 				color: data.color,
 				...(data.userId !== undefined && { userId: data.userId }),
 				...(data.dateOfBirth !== undefined && { dateOfBirth: data.dateOfBirth }),
@@ -148,9 +150,9 @@ export class AthleteRepository extends BaseRepository<
 		data: Array<
 			Pick<
 				AthleteInterface,
-				'teamId' | 'companyId' | 'firstName' | 'lastName' | 'email' | 'color'
+				'teamId' | 'companyId' | 'firstName' | 'lastName' | 'color'
 			> &
-				Partial<Pick<AthleteInterface, 'userId'>>
+				Partial<Pick<AthleteInterface, 'email' | 'userId'>>
 		>
 	}): Promise<AthleteInterface[]> {
 		if (data.length === 0) {
@@ -164,7 +166,7 @@ export class AthleteRepository extends BaseRepository<
 				companyId: athlete.companyId,
 				firstName: athlete.firstName,
 				lastName: athlete.lastName,
-				email: athlete.email.toLowerCase(),
+				email: this.normalizeEmail({ email: athlete.email }),
 				color: athlete.color,
 				...(athlete.userId !== undefined && { userId: athlete.userId })
 			}))
@@ -194,5 +196,122 @@ export class AthleteRepository extends BaseRepository<
 
 	public async linkUser({ id, userId }: { id: string; userId: string }): Promise<AthleteInterface | null> {
 		return super.update({ filter: { id }, data: { userId } })
+	}
+
+	public async claimAccount({
+		teamId,
+		holderId,
+		account
+	}: {
+		teamId: string
+		holderId: string
+		account: Pick<
+			AthleteInterface,
+			| 'id'
+			| 'email'
+			| 'firstName'
+			| 'lastName'
+			| 'dateOfBirth'
+			| 'parentalConsentStatus'
+			| 'parentEmail'
+			| 'parentalConsentToken'
+			| 'parentalConsentAt'
+		> & { userId: string }
+	}): Promise<AthleteInterface> {
+		try {
+			const db = getDb()
+			return await db.transaction(async tx => {
+				const holderPerformances = await tx
+					.select({ videoId: videoPerformances.videoId })
+					.from(videoPerformances)
+					.where(
+						and(
+							eq(videoPerformances.teamId, teamId),
+							eq(videoPerformances.athleteId, holderId)
+						)
+					)
+				const accountPerformances = await tx
+					.select({
+						id: videoPerformances.id,
+						videoId: videoPerformances.videoId
+					})
+					.from(videoPerformances)
+					.where(
+						and(
+							eq(videoPerformances.teamId, teamId),
+							eq(videoPerformances.athleteId, account.id)
+						)
+					)
+				const dropIds = performanceIdsToDropOnClaim({
+					holderVideoIds: holderPerformances.map(row => row.videoId),
+					accountPerformances
+				})
+
+				if (dropIds.length > 0) {
+					await tx
+						.delete(videoPerformances)
+						.where(inArray(videoPerformances.id, dropIds))
+				}
+
+				await tx
+					.update(videoPerformances)
+					.set({ athleteId: holderId, updatedAt: new Date() })
+					.where(
+						and(
+							eq(videoPerformances.teamId, teamId),
+							eq(videoPerformances.athleteId, account.id)
+						)
+					)
+				await tx
+					.update(videos)
+					.set({ athleteId: holderId, updatedAt: new Date() })
+					.where(
+						and(eq(videos.teamId, teamId), eq(videos.athleteId, account.id))
+					)
+				await tx
+					.update(athletes)
+					.set({ deletedAt: new Date(), updatedAt: new Date() })
+					.where(and(eq(athletes.id, account.id), eq(athletes.teamId, teamId)))
+
+				const [holder] = await tx
+					.update(athletes)
+					.set({
+						userId: account.userId,
+						email: this.normalizeEmail({ email: account.email }),
+						firstName: account.firstName,
+						lastName: account.lastName,
+						dateOfBirth: account.dateOfBirth,
+						parentalConsentStatus: account.parentalConsentStatus,
+						parentEmail: account.parentEmail,
+						parentalConsentToken: account.parentalConsentToken,
+						parentalConsentAt: account.parentalConsentAt,
+						updatedAt: new Date()
+					})
+					.where(and(eq(athletes.id, holderId), eq(athletes.teamId, teamId)))
+					.returning()
+
+				if (!holder) {
+					throw new Error('Failed to link athlete account')
+				}
+
+				return this.mapRow(holder)
+			})
+		} catch (error) {
+			this.reportingService.reportError({ error: error as Error })
+			throw error
+		}
+	}
+
+	private normalizeEmail({
+		email
+	}: {
+		email: string | null | undefined
+	}): string | null {
+		if (email === null || email === undefined) {
+			return null
+		}
+
+		const trimmed = email.trim().toLowerCase()
+		return trimmed.length > 0 ? trimmed : null
 	}
 }
