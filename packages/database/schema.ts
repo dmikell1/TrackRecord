@@ -121,7 +121,7 @@ export const athletes = pgTable('athletes', {
 	userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
 	firstName: varchar('first_name', { length: 45 }).notNull(),
 	lastName: varchar('last_name', { length: 45 }).notNull(),
-	email: varchar('email', { length: 255 }).notNull(),
+	email: varchar('email', { length: 255 }),
 	color: varchar('color', { length: 20 }).notNull().default('#3B82F6'),
 	dateOfBirth: timestamp('date_of_birth', { withTimezone: true }),
 	parentalConsentStatus: varchar('parental_consent_status', { length: 50 })

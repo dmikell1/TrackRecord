@@ -10,6 +10,8 @@ import { AthleteService } from '@packages/services/athlete/AthleteService'
 import { AthleteInviteService } from '@packages/services/athleteInvite/AthleteInviteService'
 import { EntitlementService } from '@packages/services/billing/EntitlementService'
 import { ReportingService } from '@packages/services/logging/ReportingService'
+import { VideoService } from '@packages/services/video/VideoService'
+import { performanceIdsToDropOnClaim } from '@packages/utils/performanceIdsToDropOnClaim'
 import { buildMockAthlete } from '@builders/athlete'
 import { buildMockTeam } from '@builders/team'
 
@@ -22,6 +24,7 @@ describe('AthleteService', () => {
 	let mockAthleteInviteService: jest.Mocked<AthleteInviteService>
 	let mockEntitlementService: jest.Mocked<EntitlementService>
 	let mockReportingService: jest.Mocked<ReportingService>
+	let mockVideoService: jest.Mocked<VideoService>
 
 	beforeEach(() => {
 		mockAthleteRepository = mock<AthleteRepository>()
@@ -31,8 +34,10 @@ describe('AthleteService', () => {
 		mockAthleteInviteService = mock<AthleteInviteService>()
 		mockEntitlementService = mock<EntitlementService>()
 		mockReportingService = mock<ReportingService>()
+		mockVideoService = mock<VideoService>()
 
 		mockReportingService.withTrace.mockImplementation(({ fn }) => fn())
+		mockVideoService.reconcilePRFlagsForAthlete.mockResolvedValue(undefined)
 		mockEntitlementService.assertCanAddAthletes.mockResolvedValue(undefined)
 		mockEntitlementService.assertCanWrite.mockResolvedValue(undefined)
 
@@ -45,6 +50,7 @@ describe('AthleteService', () => {
 		)
 		container.registerInstance(AthleteInviteService, mockAthleteInviteService)
 		container.registerInstance(EntitlementService, mockEntitlementService)
+		container.registerInstance(VideoService, mockVideoService)
 		container.registerInstance(ReportingService, mockReportingService)
 
 		athleteService = container.resolve(AthleteService)
@@ -472,6 +478,235 @@ describe('AthleteService', () => {
 
 			expect(result).toBe(true)
 			expect(mockTeamRepository.removeTeamUser).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('unclaimed roster names', () => {
+		it('should create a name-only holder without sending an invite', async () => {
+			const createdAthlete = buildMockAthlete({
+				id: 'holder-1',
+				teamId: 'team-1',
+				companyId: 'company-1',
+				email: null,
+				userId: null
+			})
+			mockAthleteRepository.create.mockResolvedValue(createdAthlete)
+
+			const result = await athleteService.createAthlete({
+				data: {
+					teamId: 'team-1',
+					companyId: 'company-1',
+					firstName: 'Jordan',
+					lastName: 'Smith',
+					email: null,
+					color: '#3B82F6'
+				},
+				sendInvite: true
+			})
+
+			expect(result).toEqual({
+				athlete: createdAthlete,
+				invite: null,
+				inviteEmailSent: null
+			})
+			expect(mockAthleteRepository.create).toHaveBeenCalledWith({
+				data: expect.objectContaining({
+					firstName: 'Jordan',
+					lastName: 'Smith',
+					email: null
+				})
+			})
+			expect(mockAthleteInviteService.createAthleteInvite).not.toHaveBeenCalled()
+		})
+
+		it('should create name-only bulk rows without sending invites', async () => {
+			const team = buildMockTeam({ id: 'team-1', companyId: 'company-1' })
+			const createdAthlete = buildMockAthlete({
+				teamId: team.id,
+				companyId: team.companyId,
+				email: null,
+				firstName: 'Jordan',
+				lastName: 'Smith'
+			})
+			mockTeamRepository.findOne.mockResolvedValue(team)
+			mockAthleteRepository.findByEmailsInTeam.mockResolvedValue([])
+			mockAthleteRepository.createMany.mockResolvedValue([createdAthlete])
+
+			const result = await athleteService.bulkCreateAthletes({
+				teamId: team.id,
+				companyId: team.companyId,
+				athletes: [
+					{
+						firstName: 'Jordan',
+						lastName: 'Smith',
+						email: ''
+					}
+				],
+				sendInvites: true
+			})
+
+			expect(result.created).toEqual([createdAthlete])
+			expect(result.failed).toEqual([])
+			expect(mockAthleteRepository.createMany).toHaveBeenCalledWith({
+				data: [
+					expect.objectContaining({
+						firstName: 'Jordan',
+						lastName: 'Smith',
+						email: null
+					})
+				]
+			})
+			expect(mockAthleteInviteService.createAthleteInvite).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('linkAthleteAccount', () => {
+		it('should merge the joined account onto the holder and refresh PRs', async () => {
+			const holder = buildMockAthlete({
+				id: 'holder-1',
+				teamId: 'team-1',
+				email: null,
+				userId: null,
+				firstName: 'Roster',
+				lastName: 'Name'
+			})
+			const account = buildMockAthlete({
+				id: 'account-1',
+				teamId: 'team-1',
+				email: 'alex@example.com',
+				userId: 'user-1',
+				firstName: 'Alex',
+				lastName: 'Rivera'
+			})
+			const claimed = buildMockAthlete({
+				...holder,
+				userId: account.userId,
+				email: account.email,
+				firstName: account.firstName,
+				lastName: account.lastName
+			})
+			mockAthleteRepository.findOne.mockImplementation(async ({ filter }) => {
+				if (filter.id === holder.id) {
+					return holder
+				}
+				if (filter.id === account.id) {
+					return account
+				}
+				return null
+			})
+			mockAthleteRepository.claimAccount.mockResolvedValue(claimed)
+
+			const result = await athleteService.linkAthleteAccount({
+				teamId: 'team-1',
+				holderId: holder.id,
+				accountAthleteId: account.id
+			})
+
+			expect(result).toEqual(claimed)
+			expect(mockAthleteRepository.claimAccount).toHaveBeenCalledWith({
+				teamId: 'team-1',
+				holderId: holder.id,
+				account: expect.objectContaining({
+					id: account.id,
+					userId: 'user-1',
+					email: 'alex@example.com',
+					firstName: 'Alex',
+					lastName: 'Rivera'
+				})
+			})
+			expect(mockAthleteRepository.softDelete).not.toHaveBeenCalled()
+			expect(mockVideoService.reconcilePRFlagsForAthlete).toHaveBeenCalledWith({
+				teamId: 'team-1',
+				athleteId: holder.id
+			})
+		})
+
+		it('should reject a holder that already has an email or account', async () => {
+			const holder = buildMockAthlete({
+				id: 'holder-1',
+				teamId: 'team-1',
+				email: 'jordan@example.com',
+				userId: null
+			})
+			mockAthleteRepository.findOne.mockResolvedValue(holder)
+
+			await expect(
+				athleteService.linkAthleteAccount({
+					teamId: 'team-1',
+					holderId: holder.id,
+					accountAthleteId: 'account-1'
+				})
+			).rejects.toThrow('already linked or has an invite email')
+			expect(mockAthleteRepository.claimAccount).not.toHaveBeenCalled()
+		})
+
+		it('should reject an account that has not joined', async () => {
+			const holder = buildMockAthlete({
+				id: 'holder-1',
+				teamId: 'team-1',
+				email: null,
+				userId: null
+			})
+			const account = buildMockAthlete({
+				id: 'account-1',
+				teamId: 'team-1',
+				email: 'alex@example.com',
+				userId: null
+			})
+			mockAthleteRepository.findOne.mockImplementation(async ({ filter }) => {
+				if (filter.id === holder.id) {
+					return holder
+				}
+				if (filter.id === account.id) {
+					return account
+				}
+				return null
+			})
+
+			await expect(
+				athleteService.linkAthleteAccount({
+					teamId: 'team-1',
+					holderId: holder.id,
+					accountAthleteId: account.id
+				})
+			).rejects.toThrow('has not joined yet')
+			expect(mockAthleteRepository.claimAccount).not.toHaveBeenCalled()
+		})
+
+		it('should reject an athlete from another team', async () => {
+			const holder = buildMockAthlete({
+				id: 'holder-1',
+				teamId: 'team-1',
+				email: null,
+				userId: null
+			})
+			mockAthleteRepository.findOne.mockImplementation(async ({ filter }) => {
+				if (filter.id === holder.id && filter.teamId === 'team-1') {
+					return holder
+				}
+				return null
+			})
+
+			await expect(
+				athleteService.linkAthleteAccount({
+					teamId: 'team-1',
+					holderId: holder.id,
+					accountAthleteId: 'other-team-athlete'
+				})
+			).rejects.toThrow('not found on this team')
+			expect(mockAthleteRepository.claimAccount).not.toHaveBeenCalled()
+		})
+
+		it('should keep the holder performance when both rows are on the same video', () => {
+			const dropIds = performanceIdsToDropOnClaim({
+				holderVideoIds: ['video-1'],
+				accountPerformances: [
+					{ id: 'perf-account', videoId: 'video-1' },
+					{ id: 'perf-keep', videoId: 'video-2' }
+				]
+			})
+
+			expect(dropIds).toEqual(['perf-account'])
 		})
 	})
 })

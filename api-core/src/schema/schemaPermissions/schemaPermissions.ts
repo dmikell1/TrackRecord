@@ -36,6 +36,7 @@ export const permissions = {
 		bulkCreateAthletes: authorizationRules.withCoachAccess,
 		updateAthlete: authorizationRules.withCoachAccess,
 		deleteAthlete: authorizationRules.withCoachAccess,
+		linkAthleteAccount: authorizationRules.withCoachAccess,
 		createAthleteInvite: authorizationRules.withCoachAccess,
 		sendAthleteInviteEmail: authorizationRules.withCoachAccess,
 		resendAthleteInvite: authorizationRules.withCoachAccess,

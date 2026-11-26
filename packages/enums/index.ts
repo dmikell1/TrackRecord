@@ -19,6 +19,7 @@ import { FeatureFlag } from '@packages/enums/featureFlag'
 import { NotificationType } from '@packages/enums/notifications'
 import { PushPlatform } from '@packages/enums/push'
 import {
+	AthleteClaimStatus,
 	AthleteInviteStatus,
 	AccountHolderType,
 	BulkAthleteImportIssueReason,
@@ -46,6 +47,7 @@ export {
 	SessionType,
 	TrackEvent,
 	VideoResultType,
+	AthleteClaimStatus,
 	AthleteInviteStatus,
 	AccountHolderType,
 	BulkAthleteImportIssueReason,

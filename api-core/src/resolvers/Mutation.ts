@@ -5,6 +5,7 @@ import { bulkCreateAthletes } from '@api-core/src/resolvers/mutations/athlete/bu
 import { createAthlete } from '@api-core/src/resolvers/mutations/athlete/createAthlete'
 import { updateAthlete } from '@api-core/src/resolvers/mutations/athlete/updateAthlete'
 import { deleteAthlete } from '@api-core/src/resolvers/mutations/athlete/deleteAthlete'
+import { linkAthleteAccount } from '@api-core/src/resolvers/mutations/athlete/linkAthleteAccount'
 import { createAthleteInvite } from '@api-core/src/resolvers/mutations/athlete/createAthleteInvite'
 import { acceptAthleteInvite } from '@api-core/src/resolvers/mutations/athlete/acceptAthleteInvite'
 import { sendAthleteInviteEmail } from '@api-core/src/resolvers/mutations/athlete/sendAthleteInviteEmail'
@@ -45,6 +46,7 @@ const Mutation = {
 	bulkCreateAthletes,
 	updateAthlete,
 	deleteAthlete,
+	linkAthleteAccount,
 	createAthleteInvite,
 	acceptAthleteInvite,
 	sendAthleteInviteEmail,

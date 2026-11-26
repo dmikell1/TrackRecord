@@ -17,7 +17,9 @@ import { TeamRepository } from '@packages/repositories/team/TeamRepository'
 import { UserRepository } from '@packages/repositories/user/UserRepository'
 import { buildAthleteInviteEmail } from '@packages/services/email/athleteInviteEmailTemplate'
 import { buildParentalConsentEmail } from '@packages/services/email/parentalConsentEmailTemplate'
-import ReportErrors from '@packages/services/logging/decorators/reportErrors'
+import ReportErrors, {
+	NoTrace
+} from '@packages/services/logging/decorators/reportErrors'
 import { ReportingService } from '@packages/services/logging/ReportingService'
 import { TrackRecordNotificationService } from '@packages/services/notification/TrackRecordNotificationService'
 import queueService from '@packages/services/queue/QueueService'
@@ -122,9 +124,11 @@ export class AthleteInviteService {
 			throw new Error('Athlete is already connected to the app')
 		}
 
+		const email = this.requireAthleteEmail({ athlete })
+
 		let invite = await this.athleteInviteRepository.findOne({
 			filter: {
-				email: athlete.email,
+				email,
 				teamId,
 				status: AthleteInviteStatus.Pending
 			}
@@ -133,7 +137,7 @@ export class AthleteInviteService {
 		if (!invite || invite.expiresAt < new Date()) {
 			invite = await this.createAthleteInviteRecord({
 				teamId,
-				email: athlete.email
+				email
 			})
 		}
 
@@ -690,6 +694,19 @@ export class AthleteInviteService {
 		return updated
 	}
 
+	@NoTrace()
+	private requireAthleteEmail({
+		athlete
+	}: {
+		athlete: AthleteInterface
+	}): string {
+		if (athlete.email === null || athlete.email.trim().length === 0) {
+			throw new Error('Add an email before sending an invite')
+		}
+
+		return athlete.email
+	}
+
 	private async createAthleteInviteRecord({
 		teamId,
 		email
@@ -721,9 +738,11 @@ export class AthleteInviteService {
 			throw new Error('Athlete is already connected to the app')
 		}
 
+		const email = this.requireAthleteEmail({ athlete })
+
 		let invite = await this.athleteInviteRepository.findOne({
 			filter: {
-				email: athlete.email,
+				email,
 				teamId,
 				status: AthleteInviteStatus.Pending
 			}
@@ -732,7 +751,7 @@ export class AthleteInviteService {
 		if (!invite || invite.expiresAt < new Date()) {
 			invite = await this.createAthleteInviteRecord({
 				teamId,
-				email: athlete.email
+				email
 			})
 		}
 

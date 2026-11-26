@@ -8,7 +8,7 @@ interface BulkCreateAthletesArgs {
 		athletes: Array<{
 			firstName: string
 			lastName: string
-			email: string
+			email?: string | null
 		}>
 		sendInvites?: boolean
 	}

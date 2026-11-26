@@ -91,6 +91,12 @@ export enum AthleteInviteStatus {
 	Expired = 'Expired'
 }
 
+export enum AthleteClaimStatus {
+	Joined = 'Joined',
+	Invited = 'Invited',
+	Unclaimed = 'Unclaimed'
+}
+
 export enum ParentalConsentStatus {
 	NotRequired = 'NotRequired',
 	Pending = 'Pending',

@@ -109,6 +109,12 @@ export const TrackRecord = gql`
 		Granted
 	}
 
+	enum AthleteClaimStatus {
+		Joined
+		Invited
+		Unclaimed
+	}
+
 	enum BulkAthleteImportIssueReason {
 		MissingName
 		InvalidEmail
@@ -181,7 +187,8 @@ export const TrackRecord = gql`
 		userId: ID
 		firstName: String!
 		lastName: String!
-		email: String!
+		email: String
+		claimStatus: AthleteClaimStatus!
 		color: String!
 		avatarUrl: String
 		dateOfBirth: DateTime
@@ -346,7 +353,7 @@ export const TrackRecord = gql`
 		companyId: ID!
 		firstName: String!
 		lastName: String!
-		email: String!
+		email: String
 		color: String!
 		sendInvite: Boolean
 	}
@@ -383,7 +390,7 @@ export const TrackRecord = gql`
 	input BulkAthleteRowInput {
 		firstName: String!
 		lastName: String!
-		email: String!
+		email: String
 	}
 
 	input BulkCreateAthletesInput {
@@ -502,6 +509,7 @@ export const TrackRecord = gql`
 		bulkCreateAthletes(data: BulkCreateAthletesInput!): BulkCreateAthletesResult!
 		updateAthlete(id: ID!, data: UpdateAthleteInput!): Athlete!
 		deleteAthlete(id: ID!, team: ID!, deleteVideos: Boolean!): Boolean!
+		linkAthleteAccount(team: ID!, holderId: ID!, accountAthleteId: ID!): Athlete!
 		createAthleteInvite(data: CreateAthleteInviteInput!): AthleteInvite!
 		sendAthleteInviteEmail(team: ID!, inviteId: ID!): Boolean!
 		resendAthleteInvite(team: ID!, athleteId: ID!): AthleteInvite!
